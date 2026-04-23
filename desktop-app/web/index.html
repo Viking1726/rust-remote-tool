@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CyberV Shell</title>
+    <link rel="stylesheet" href="./vendor/xterm.css" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="terminal-shell">
+      <header class="shell-chrome">
+        <div class="title-drag" data-tauri-drag-region></div>
+        <div class="chrome-actions">
+          <div id="connection-badge" class="connection-badge idle">Ready</div>
+          <button id="hosts-toggle" class="hosts-toggle" type="button" aria-expanded="false">
+            <span class="hosts-toggle-label">Hosts</span>
+            <span id="hosts-toggle-count" class="hosts-toggle-count">0</span>
+          </button>
+        </div>
+      </header>
+      <div class="terminal-frame">
+        <div id="terminal"></div>
+        <div id="transfer-hud" class="transfer-hud hidden">
+          <div class="transfer-copy">
+            <strong id="transfer-title">Transfer</strong>
+            <span id="transfer-detail">Waiting</span>
+          </div>
+          <div id="transfer-bar" class="transfer-bar indeterminate">
+            <span id="transfer-fill"></span>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <section id="palette-overlay" class="palette-overlay hidden" aria-hidden="true">
+      <div id="palette-backdrop" class="palette-backdrop"></div>
+      <div class="palette-panel" role="dialog" aria-modal="true" aria-label="Command palette">
+        <input
+          id="palette-input"
+          class="palette-input"
+          type="text"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="Search hosts or open sessions"
+        />
+        <div id="palette-list" class="palette-list"></div>
+      </div>
+    </section>
+
+    <section id="hosts-overlay" class="hosts-overlay hidden" aria-hidden="true">
+      <div id="hosts-backdrop" class="hosts-backdrop"></div>
+      <aside class="hosts-panel" aria-label="Remote hosts">
+        <header class="hosts-header">
+          <div>
+            <h1>Hosts</h1>
+          </div>
+          <div class="hosts-header-actions">
+            <button id="hosts-new" class="ghost-button" type="button">New Host</button>
+            <button id="hosts-close" class="panel-close" type="button" aria-label="Close">
+              Hide
+            </button>
+          </div>
+        </header>
+
+        <form id="hosts-form" class="hosts-form hidden">
+          <input id="host-id" type="hidden" />
+          <label class="field">
+            <span>Name</span>
+            <input id="host-name" type="text" maxlength="48" placeholder="Production" required />
+          </label>
+          <label class="field">
+            <span>SSH Command</span>
+            <input
+              id="host-command"
+              type="text"
+              placeholder="ssh root@107.182.189.122"
+              spellcheck="false"
+              required
+            />
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <input
+              id="host-password"
+              type="password"
+              autocomplete="off"
+              placeholder="Optional, saved locally"
+            />
+          </label>
+          <label class="field">
+            <span>Key Passphrase</span>
+            <input
+              id="host-passphrase"
+              type="password"
+              autocomplete="off"
+              placeholder="Optional, for ssh -i key"
+            />
+          </label>
+          <label class="field">
+            <span>Jump / Bastion SSH</span>
+            <input
+              id="host-jump-command"
+              type="text"
+              spellcheck="false"
+              placeholder="ssh jump@bastion.example.com or jump@bastion:22"
+            />
+          </label>
+          <label class="field">
+            <span>Jump Password</span>
+            <input
+              id="host-jump-password"
+              type="password"
+              autocomplete="off"
+              placeholder="Optional, saved locally"
+            />
+          </label>
+          <label class="field">
+            <span>Jump Key Passphrase</span>
+            <input
+              id="host-jump-passphrase"
+              type="password"
+              autocomplete="off"
+              placeholder="Optional, for bastion key"
+            />
+          </label>
+          <p class="form-note">
+            Supported: <code>ssh user@host</code>, <code>ssh -p 2222 user@host</code>,
+            <code>ssh -i ~/.ssh/id_ed25519 user@host</code>, <code>ssh -l user host</code>,
+            <code>ssh -J jump@bastion user@host</code>
+          </p>
+          <div class="hosts-actions">
+            <button id="save-current-host" class="ghost-button" type="button">Save Current</button>
+            <button id="hosts-reset" class="ghost-button" type="button">Reset</button>
+            <button class="primary-button" type="submit">Save Host</button>
+          </div>
+        </form>
+
+        <div class="hosts-list-wrap">
+          <div class="hosts-list-header">
+            <span id="hosts-count">0 hosts</span>
+          </div>
+          <div id="hosts-empty" class="hosts-empty">
+            No saved hosts yet.
+          </div>
+          <div id="hosts-list" class="hosts-list"></div>
+        </div>
+      </aside>
+    </section>
+
+    <script src="./vendor/xterm.js"></script>
+    <script src="./vendor/addon-fit.js"></script>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

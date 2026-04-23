@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Remote Forge Preview</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <aside class="rail" aria-label="Workspace navigation">
+        <div class="brand-mark">RF</div>
+        <button class="rail-button active" aria-label="Terminal">⌘</button>
+        <button class="rail-button" aria-label="Files">F</button>
+        <button class="rail-button" aria-label="Sync">S</button>
+        <button class="rail-button" aria-label="Settings">⚙</button>
+      </aside>
+
+      <section class="workspace">
+        <header class="topbar">
+          <div>
+            <p class="eyebrow">Remote Forge</p>
+            <h1>Terminal and SFTP in one desktop window</h1>
+          </div>
+          <form class="connection-form" id="connectionForm">
+            <label>
+              Host
+              <input id="host" value="10.10.24.18" />
+            </label>
+            <label>
+              User
+              <input id="user" value="deploy" />
+            </label>
+            <button type="submit">Connect</button>
+          </form>
+        </header>
+
+        <section class="hero-grid">
+          <article class="terminal-card">
+            <div class="panel-titlebar">
+              <div>
+                <span class="traffic red"></span>
+                <span class="traffic amber"></span>
+                <span class="traffic green"></span>
+              </div>
+              <span id="sessionLabel">deploy@10.10.24.18</span>
+              <strong>PTY shell</strong>
+            </div>
+
+            <div class="terminal-screen" id="terminalScreen" aria-live="polite">
+              <p><span class="muted">$</span> ssh deploy@10.10.24.18</p>
+              <p>Connected. Remote PTY allocated.</p>
+              <p><span class="accent">remote</span>:~$ ls -lh /var/www</p>
+              <p>drwxr-xr-x  6 deploy  staff   192B releases</p>
+              <p>drwxr-xr-x  4 deploy  staff   128B shared</p>
+              <p><span class="accent">remote</span>:~$ <span class="cursor"></span></p>
+            </div>
+
+            <div class="command-row">
+              <input
+                id="terminalInput"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="Type a command, or paste a local path to upload..."
+              />
+              <button id="sendCommand">Send</button>
+            </div>
+          </article>
+
+          <article class="drop-card" id="dropZone">
+            <div class="drop-orbit"></div>
+            <p class="eyebrow">Drag and drop</p>
+            <h2>Drop files here to upload to remote</h2>
+            <p>
+              Drag files from Finder into this window. In the real Tauri app,
+              Rust receives the file paths and streams them through SFTP.
+            </p>
+            <div class="remote-target">
+              <span>Remote target</span>
+              <strong>/var/www/shared/uploads</strong>
+            </div>
+            <button id="simulateDrop">Simulate upload</button>
+          </article>
+        </section>
+
+        <section class="lower-grid">
+          <article class="file-card">
+            <div class="panel-header">
+              <div>
+                <p class="eyebrow">Remote files</p>
+                <h2>/var/www/shared</h2>
+              </div>
+              <button id="refreshFiles">Refresh</button>
+            </div>
+
+            <div class="file-table" id="fileTable">
+              <div class="file-row heading">
+                <span>Name</span>
+                <span>Size</span>
+                <span>Action</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="queue-card">
+            <div class="panel-header">
+              <div>
+                <p class="eyebrow">Transfer queue</p>
+                <h2>Live SFTP jobs</h2>
+              </div>
+              <span class="status-pill">Ready</span>
+            </div>
+
+            <div id="queueList" class="queue-list"></div>
+          </article>
+
+          <article class="clipboard-card">
+            <p class="eyebrow">Clipboard workflow</p>
+            <h2>Command+C / Command+V path flow</h2>
+            <p>
+              In the desktop app, paste can read file paths from the system
+              clipboard. For now, paste a path below and the preview treats it
+              as an upload request.
+            </p>
+            <textarea id="clipboardBox" placeholder="/Users/viking/Desktop/report.pdf"></textarea>
+            <button id="pasteUpload">Upload pasted path</button>
+          </article>
+        </section>
+      </section>
+    </main>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

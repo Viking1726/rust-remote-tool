@@ -1,0 +1,137 @@
+<style>
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 20px;
+  }
+  .card {
+    background: linear-gradient(180deg, rgba(9, 14, 12, 0.96), rgba(5, 8, 8, 0.98));
+    border: 1px solid rgba(185, 255, 124, 0.08);
+  }
+  .card-image {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 290px;
+    padding: 28px;
+    background:
+      radial-gradient(circle at 50% 18%, rgba(190, 255, 124, 0.12), transparent 32%),
+      linear-gradient(180deg, rgba(6, 9, 8, 0.96), rgba(2, 4, 4, 0.98));
+  }
+  .icon-tile {
+    position: relative;
+    width: 180px;
+    height: 180px;
+    border-radius: 42px;
+    background:
+      radial-gradient(circle at 30% 20%, rgba(206, 255, 145, 0.24), transparent 28%),
+      linear-gradient(145deg, #0d1312, #060807 58%, #111816);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.06),
+      0 24px 60px rgba(0, 0, 0, 0.42);
+    overflow: hidden;
+  }
+  .caption {
+    margin-top: 12px;
+    font-size: 12px;
+    color: rgba(223, 233, 223, 0.72);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+</style>
+
+<h2>CyberV Shell Icon Directions</h2>
+<p class="subtitle">同一个品牌名，三种赛博感符号。重点看 Dock 里一眼能不能认出来。</p>
+
+<div class="cards">
+  <div class="card" data-choice="core-shield" onclick="toggleSelect(this)">
+    <div class="card-image">
+      <div>
+        <div class="icon-tile">
+          <svg viewBox="0 0 180 180" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#d6ff8a"/>
+                <stop offset="58%" stop-color="#8dffba"/>
+                <stop offset="100%" stop-color="#2e8f63"/>
+              </linearGradient>
+            </defs>
+            <path d="M90 24L135 43V82C135 111 117 133 90 149C63 133 45 111 45 82V43L90 24Z" fill="none" stroke="rgba(213,255,143,0.18)" stroke-width="2.4"/>
+            <path d="M90 38L121 51V78C121 98 109 114 90 126C71 114 59 98 59 78V51L90 38Z" fill="rgba(20,33,28,0.88)" stroke="url(#g1)" stroke-width="3.8"/>
+            <path d="M69 70L90 111L111 70" fill="none" stroke="url(#g1)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="90" cy="111" r="4.4" fill="#d6ff8a"/>
+          </svg>
+        </div>
+        <div class="caption">Core Shield</div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>A. Core Shield</h3>
+      <p>最像安全产品 logo。稳、硬、像远程控制入口，品牌感最强。</p>
+    </div>
+  </div>
+
+  <div class="card" data-choice="split-v" onclick="toggleSelect(this)">
+    <div class="card-image">
+      <div>
+        <div class="icon-tile">
+          <svg viewBox="0 0 180 180" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="g2" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#dbff95"/>
+                <stop offset="44%" stop-color="#7effcf"/>
+                <stop offset="100%" stop-color="#2c8065"/>
+              </linearGradient>
+            </defs>
+            <path d="M52 48L85 124" fill="none" stroke="url(#g2)" stroke-width="15" stroke-linecap="round"/>
+            <path d="M128 48L95 124" fill="none" stroke="url(#g2)" stroke-width="15" stroke-linecap="round"/>
+            <path d="M65 62L83 103" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="2"/>
+            <path d="M115 62L97 103" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="2"/>
+            <path d="M90 33V51" stroke="rgba(216,255,143,0.54)" stroke-width="3" stroke-linecap="round"/>
+            <path d="M38 92H58M122 92H142" stroke="rgba(216,255,143,0.2)" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="90" cy="124" r="7" fill="rgba(217,255,150,0.12)" stroke="#cbff84" stroke-width="2"/>
+          </svg>
+        </div>
+        <div class="caption">Split V</div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>B. Split V</h3>
+      <p>直接抓住 CyberV 里的 V。更轻、更现代，Dock 里识别度会最好。</p>
+    </div>
+  </div>
+
+  <div class="card" data-choice="signal-orbit" onclick="toggleSelect(this)">
+    <div class="card-image">
+      <div>
+        <div class="icon-tile">
+          <svg viewBox="0 0 180 180" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="g3" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#e2ff9a"/>
+                <stop offset="45%" stop-color="#89ffd0"/>
+                <stop offset="100%" stop-color="#2f7f60"/>
+              </linearGradient>
+            </defs>
+            <circle cx="90" cy="90" r="39" fill="none" stroke="rgba(212,255,132,0.1)" stroke-width="12"/>
+            <path d="M90 49C112 49 131 65 136 87" fill="none" stroke="url(#g3)" stroke-width="9" stroke-linecap="round"/>
+            <path d="M44 95C46 119 65 136 90 136C112 136 130 122 137 101" fill="none" stroke="url(#g3)" stroke-width="9" stroke-linecap="round"/>
+            <path d="M73 76L90 108L107 76" fill="none" stroke="url(#g3)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="136" cy="87" r="5" fill="#dfff97"/>
+            <circle cx="44" cy="95" r="4" fill="rgba(223,255,151,0.64)"/>
+          </svg>
+        </div>
+        <div class="caption">Signal Orbit</div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>C. Signal Orbit</h3>
+      <p>更像网络与跳板链路，气质偏“连接中枢”。辨识度好，但比前两个更抽象。</p>
+    </div>
+  </div>
+</div>

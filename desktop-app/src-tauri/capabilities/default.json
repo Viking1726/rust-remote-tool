@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default desktop window permissions",
+  "local": true,
+  "remote": {
+    "urls": ["http://127.0.0.1:5177", "http://127.0.0.1:5177/*"]
+  },
+  "windows": ["*"],
+  "permissions": ["core:default", "default"]
+}

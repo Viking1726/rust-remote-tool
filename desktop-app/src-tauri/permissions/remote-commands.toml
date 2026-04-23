@@ -1,0 +1,14 @@
+[[permission]]
+identifier = "default"
+description = "Allow the desktop UI to use SSH and SFTP commands implemented by this app."
+commands.allow = [
+  "connect_test",
+  "exec_remote",
+  "sftp_list",
+  "sftp_upload_paths",
+  "sftp_download_path",
+  "shell_open",
+  "shell_write",
+  "shell_poll",
+  "shell_close"
+]
