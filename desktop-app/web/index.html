@@ -11,6 +11,7 @@
     <main class="terminal-shell">
       <header class="shell-chrome">
         <div class="title-drag" data-tauri-drag-region></div>
+        <div id="session-tabs" class="session-tabs" aria-label="Open sessions"></div>
         <div class="chrome-actions">
           <button id="update-badge" class="update-badge hidden" type="button" title="Click to install the latest Vektor update">
             Update
@@ -39,6 +40,10 @@
           <div id="transfer-bar" class="transfer-bar indeterminate">
             <span id="transfer-fill"></span>
           </div>
+        </div>
+        <div id="toast-hud" class="toast-hud hidden" role="status" aria-live="polite">
+          <strong id="toast-title"></strong>
+          <span id="toast-detail"></span>
         </div>
       </div>
     </main>

@@ -1,3 +1,5 @@
+export const MAX_SESSION_OUTPUT_LENGTH = 200_000;
+
 export function createSessionRecord({ id, hostId = null, title, command }) {
   return {
     id,
@@ -23,7 +25,7 @@ export function appendSessionOutput(sessions, sessionId, chunk) {
     session.id === sessionId
       ? {
           ...session,
-          output: `${session.output}${chunk}`,
+          output: `${session.output}${chunk}`.slice(-MAX_SESSION_OUTPUT_LENGTH),
         }
       : session,
   );

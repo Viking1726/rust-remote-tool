@@ -30,6 +30,10 @@ const transferTitle = document.querySelector("#transfer-title");
 const transferDetail = document.querySelector("#transfer-detail");
 const transferBar = document.querySelector("#transfer-bar");
 const transferFill = document.querySelector("#transfer-fill");
+const toastHud = document.querySelector("#toast-hud");
+const toastTitle = document.querySelector("#toast-title");
+const toastDetail = document.querySelector("#toast-detail");
+const sessionTabs = document.querySelector("#session-tabs");
 const updateBadge = document.querySelector("#update-badge");
 const connectionBadge = document.querySelector("#connection-badge");
 const aiControlToggle = document.querySelector("#ai-control-toggle");
@@ -66,6 +70,7 @@ const paletteHostJumpPasswordInput = document.querySelector("#palette-host-jump-
 const paletteHostJumpPassphraseInput = document.querySelector("#palette-host-jump-passphrase");
 const paletteList = document.querySelector("#palette-list");
 const hostsStorageKey = "remote-forge.saved-hosts.v1";
+const trustedHostsStorageKey = "remote-forge.trusted-hosts.v1";
 const appTitle = "Vektor";
 
 if (navigator.userAgent.includes("Mac")) {
@@ -117,7 +122,9 @@ let currentConfig = null;
 let currentConnectCommand = null;
 let dragDepth = 0;
 let savedHosts = loadSavedHosts();
+let trustedHosts = loadTrustedHosts();
 let transferHudTimer = null;
+let toastTimer = null;
 let sessions = [];
 let activeSessionId = null;
 let currentStateLabel = "Ready";
@@ -149,7 +156,9 @@ installAiControlUi();
 installTransferHooks();
 installShortcutDownloads();
 installPaletteUi();
+installSessionTabsUi();
 updateHostsBadge();
+renderSessionTabs();
 migratePlaintextHostSecretsIfNeeded();
 
 window.addEventListener("resize", handleWindowResize);
@@ -438,6 +447,145 @@ function renderActiveSession() {
 function replaceSessions(nextSessions) {
   sessions = nextSessions;
   syncActiveSessionGlobals();
+  renderSessionTabs();
+}
+
+function showToast(title, detail = "", tone = "success") {
+  if (!toastHud || !toastTitle || !toastDetail) {
+    return;
+  }
+  if (toastTimer !== null) {
+    window.clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  toastTitle.textContent = title;
+  toastDetail.textContent = detail;
+  toastHud.className = `toast-hud ${tone}`;
+  toastTimer = window.setTimeout(() => {
+    toastHud.classList.add("hidden");
+    toastTimer = null;
+  }, 2400);
+}
+
+function installSessionTabsUi() {
+  if (!sessionTabs) {
+    return;
+  }
+  sessionTabs.addEventListener("click", async (event) => {
+    const closeBtn = event.target.closest("button[data-session-action='close']");
+    if (closeBtn) {
+      event.stopPropagation();
+      await closeSession(closeBtn.dataset.sessionId);
+      return;
+    }
+    const tabBtn = event.target.closest("button[data-session-action='activate']");
+    if (tabBtn) {
+      setActiveSession(tabBtn.dataset.sessionId);
+    }
+  });
+}
+
+function renderSessionTabs() {
+  if (!sessionTabs) {
+    return;
+  }
+  sessionTabs.replaceChildren();
+  if (!sessions.length) {
+    return;
+  }
+
+  for (const session of sessions) {
+    const item = document.createElement("div");
+    item.className = `session-tab-item${session.id === activeSessionId ? " active" : ""}`;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = [
+      "session-tab",
+      session.connected ? "connected" : "",
+      session.connecting ? "connecting" : "",
+      session.failed ? "failed" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    btn.dataset.sessionAction = "activate";
+    btn.dataset.sessionId = session.id;
+    btn.title = session.command;
+
+    const dot = document.createElement("span");
+    dot.className = "session-tab-dot";
+    const title = document.createElement("span");
+    title.className = "session-tab-title";
+    title.textContent = session.title;
+    btn.append(dot, title);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "session-tab-close";
+    closeBtn.dataset.sessionAction = "close";
+    closeBtn.dataset.sessionId = session.id;
+    closeBtn.title = `Close ${session.title} (⌘W)`;
+    closeBtn.setAttribute("aria-label", `Close ${session.title}`);
+    closeBtn.textContent = "×";
+
+    item.append(btn, closeBtn);
+    sessionTabs.append(item);
+  }
+}
+
+async function closeSession(sessionId) {
+  const session = sessions.find((item) => item.id === sessionId);
+  if (!session) {
+    return;
+  }
+
+  if (session.shellId != null) {
+    try {
+      await call("shell_close", { shellId: session.shellId });
+    } catch (error) {
+      showToast("Session closed locally", error.message, "warning");
+    }
+  }
+
+  sudoStates.delete(sessionId);
+  const remaining = sessions.filter((item) => item.id !== sessionId);
+  if (activeSessionId === sessionId) {
+    activeSessionId = remaining[0]?.id ?? null;
+  }
+  replaceSessions(activateSession(remaining, activeSessionId));
+  renderActiveSession();
+  if (!paletteOverlay.classList.contains("hidden")) {
+    renderPalette();
+  }
+  showToast("Session closed", session.title);
+}
+
+function loadTrustedHosts() {
+  try {
+    const raw = window.localStorage.getItem(trustedHostsStorageKey);
+    if (!raw) {
+      return {};
+    }
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        ([key, value]) => typeof key === "string" && typeof value === "string" && key.includes(":"),
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+
+function persistTrustedHosts() {
+  window.localStorage.setItem(trustedHostsStorageKey, JSON.stringify(trustedHosts));
+}
+
+function trustedHostKey(host, port) {
+  return `${host}:${port}`;
 }
 
 function patchSession(sessionId, patch) {
@@ -601,6 +749,8 @@ async function connectWithCommand(command, overrides = {}) {
     return;
   }
 
+  const targetKey = trustedHostKey(target.host, target.port);
+  const pinnedHostKey = trustedHosts[targetKey] || null;
   const config = {
     host: target.host,
     port: target.port,
@@ -608,7 +758,7 @@ async function connectWithCommand(command, overrides = {}) {
     password: overrides.password ?? null,
     key: target.key ?? null,
     passphrase: overrides.passphrase ?? null,
-    hostKeySha256: null,
+    hostKeySha256: pinnedHostKey,
     jump: mergeJumpConfig(target.jump, overrides.jump),
   };
   const hostId = overrides.hostId ?? null;
@@ -641,6 +791,10 @@ async function connectWithCommand(command, overrides = {}) {
   try {
     appendToSessionOutput(sessionId, `connecting to ${target.user}@${target.host}:${target.port}...\r\n`);
     const info = await call("connect_test", { config });
+    if (info.hostKeySha256 && !pinnedHostKey) {
+      trustedHosts[targetKey] = info.hostKeySha256;
+      persistTrustedHosts();
+    }
     document.title = `${appTitle} - ${info.user}@${info.host}`;
     appendToSessionOutput(sessionId, `connected. host key ${info.hostKeySha256}\r\n`);
     const initialDir = await resolveRemoteDir(config);
@@ -1349,6 +1503,14 @@ function handleGlobalKeydown(event) {
     return;
   }
 
+  if (event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "w") {
+    if (activeSessionId) {
+      event.preventDefault();
+      closeSession(activeSessionId);
+      return;
+    }
+  }
+
   if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "h") {
     event.preventDefault();
     togglePalette();
@@ -1527,6 +1689,18 @@ function renderPalette() {
       item.type === "create" ? "New" : item.type === "session" ? "Session" : "Host";
     right.append(kind);
 
+    if (item.type === "session") {
+      right.append(
+        createPaletteIconButton({
+          action: "close-session",
+          hostId: item.id,
+          title: "Close session (⌘W)",
+          svgPath: ICON_DELETE,
+          danger: true,
+        }),
+      );
+    }
+
     if (item.type === "host") {
       right.append(
         createPaletteIconButton({
@@ -1617,6 +1791,10 @@ async function handlePaletteListClick(event) {
     event.stopPropagation();
     const hostId = actionBtn.dataset.hostId;
     const action = actionBtn.dataset.paletteAction;
+    if (action === "close-session") {
+      await closeSession(hostId);
+      return;
+    }
     if (action === "delete-host") {
       await deleteSavedHostById(hostId);
       return;
