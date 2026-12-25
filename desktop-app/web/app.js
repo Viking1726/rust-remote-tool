@@ -1,6 +1,20 @@
 import { formatConnectFailure, shouldEchoLocalInterrupt } from "./session-state.js";
 import { buildPaletteItems, resolvePaletteAction } from "./palette-search.js";
 import { parseJumpInput, parseJumpSpec, parseSshShortcut } from "./ssh-command.js";
+import { resolvePasteAction, shouldInterceptTerminalPaste } from "./paste-upload.js";
+import {
+  createSecretEntry,
+  extractPlaintextSecrets,
+  hasAnySecret,
+  hostUsesKeychainSecrets,
+  mergeHostWithSecrets,
+  stripHostSecrets,
+} from "./host-secrets.js";
+import {
+  createSudoAutofillState,
+  shouldAutofillSudoPrompt,
+  trackSudoUserInput,
+} from "./sudo-autofill.js";
 import {
   activateSession,
   appendSessionOutput,
@@ -9,7 +23,6 @@ import {
   updateSession,
 } from "./session-registry.js";
 
-const bridgeOrigin = "http://127.0.0.1:18555";
 const terminalShell = document.querySelector(".terminal-shell");
 const terminalFrame = document.querySelector(".terminal-frame");
 const transferHud = document.querySelector("#transfer-hud");
@@ -17,33 +30,43 @@ const transferTitle = document.querySelector("#transfer-title");
 const transferDetail = document.querySelector("#transfer-detail");
 const transferBar = document.querySelector("#transfer-bar");
 const transferFill = document.querySelector("#transfer-fill");
+const updateBadge = document.querySelector("#update-badge");
 const connectionBadge = document.querySelector("#connection-badge");
+const aiControlToggle = document.querySelector("#ai-control-toggle");
+const aiControlLabel = document.querySelector("#ai-control-label");
+const mcpSetupToggle = document.querySelector("#mcp-setup-toggle");
+const mcpOverlay = document.querySelector("#mcp-overlay");
+const mcpBackdrop = document.querySelector("#mcp-backdrop");
+const mcpClose = document.querySelector("#mcp-close");
+const mcpClientsContainer = document.querySelector("#mcp-clients");
+const mcpJsonCode = document.querySelector("#mcp-json-code");
+const mcpTomlCode = document.querySelector("#mcp-toml-code");
+const mcpCopyJson = document.querySelector("#mcp-copy-json");
+const mcpCopyToml = document.querySelector("#mcp-copy-toml");
 const hostsToggle = document.querySelector("#hosts-toggle");
-const hostsOverlay = document.querySelector("#hosts-overlay");
-const hostsBackdrop = document.querySelector("#hosts-backdrop");
-const hostsClose = document.querySelector("#hosts-close");
-const hostsNew = document.querySelector("#hosts-new");
-const hostsForm = document.querySelector("#hosts-form");
-const hostIdInput = document.querySelector("#host-id");
-const hostNameInput = document.querySelector("#host-name");
-const hostCommandInput = document.querySelector("#host-command");
-const hostPasswordInput = document.querySelector("#host-password");
-const hostPassphraseInput = document.querySelector("#host-passphrase");
-const hostJumpCommandInput = document.querySelector("#host-jump-command");
-const hostJumpPasswordInput = document.querySelector("#host-jump-password");
-const hostJumpPassphraseInput = document.querySelector("#host-jump-passphrase");
-const hostsReset = document.querySelector("#hosts-reset");
-const saveCurrentHost = document.querySelector("#save-current-host");
-const hostsList = document.querySelector("#hosts-list");
-const hostsEmpty = document.querySelector("#hosts-empty");
-const hostsCount = document.querySelector("#hosts-count");
 const hostsToggleCount = document.querySelector("#hosts-toggle-count");
 const paletteOverlay = document.querySelector("#palette-overlay");
 const paletteBackdrop = document.querySelector("#palette-backdrop");
 const paletteInput = document.querySelector("#palette-input");
+const paletteHostForm = document.querySelector("#palette-host-form");
+const paletteHostIdInput = document.querySelector("#palette-host-id");
+const paletteFormBack = document.querySelector("#palette-form-back");
+const paletteFormTitle = document.querySelector("#palette-form-title");
+const paletteFormCancel = document.querySelector("#palette-form-cancel");
+const paletteFormSaveOnly = document.querySelector("#palette-form-save-only");
+const paletteFormSubmit = document.querySelector("#palette-form-submit");
+const paletteHostNameInput = document.querySelector("#palette-host-name");
+const paletteHostCommandField = document.querySelector("#palette-host-command-field");
+const paletteHostCommandInput = document.querySelector("#palette-host-command");
+const paletteHostPasswordInput = document.querySelector("#palette-host-password");
+const paletteHostPassphraseInput = document.querySelector("#palette-host-passphrase");
+const paletteHostSudoPasswordInput = document.querySelector("#palette-host-sudo-password");
+const paletteHostJumpCommandInput = document.querySelector("#palette-host-jump-command");
+const paletteHostJumpPasswordInput = document.querySelector("#palette-host-jump-password");
+const paletteHostJumpPassphraseInput = document.querySelector("#palette-host-jump-passphrase");
 const paletteList = document.querySelector("#palette-list");
 const hostsStorageKey = "remote-forge.saved-hosts.v1";
-const appTitle = "CyberV Shell";
+const appTitle = "Vektor";
 
 if (navigator.userAgent.includes("Mac")) {
   document.body.classList.add("is-macos-overlay");
@@ -100,17 +123,36 @@ let activeSessionId = null;
 let currentStateLabel = "Ready";
 let paletteItems = [];
 let paletteActiveIndex = 0;
-const pollingShellIds = new Set();
+let paletteFormMode = "none"; // "none" | "quick-create" | "edit" | "duplicate"
+let paletteEditingHostId = null;
+let resizeTimer = null;
+let lastSyncedCols = term.cols;
+let lastSyncedRows = term.rows;
+let keychainUnlocked = false;
+let keychainSecrets = {};
+let aiControlEnabled = false;
+const sudoStates = new Map();
+
+function getSudoState(sessionId) {
+  let state = sudoStates.get(sessionId);
+  if (!state) {
+    state = createSudoAutofillState();
+    sudoStates.set(sessionId, state);
+  }
+  return state;
+}
 
 setConnectionBadge("Ready");
 writeLocalPrompt();
+installShellEvents();
+installAiControlUi();
 installTransferHooks();
 installShortcutDownloads();
-installHostsUi();
 installPaletteUi();
-renderHosts();
+updateHostsBadge();
+migratePlaintextHostSecretsIfNeeded();
 
-window.addEventListener("resize", fitTerminal);
+window.addEventListener("resize", handleWindowResize);
 document.addEventListener("keydown", handleGlobalKeydown);
 term.onData((data) => {
   if (mode === "shell") {
@@ -124,6 +166,33 @@ function fitTerminal() {
   fitAddon.fit();
 }
 
+function handleWindowResize() {
+  fitTerminal();
+  if (resizeTimer !== null) {
+    window.clearTimeout(resizeTimer);
+  }
+  resizeTimer = window.setTimeout(() => {
+    resizeTimer = null;
+    syncConnectedShellSizes();
+  }, 80);
+}
+
+function syncConnectedShellSizes() {
+  const cols = term.cols;
+  const rows = term.rows;
+  if (!cols || !rows || (cols === lastSyncedCols && rows === lastSyncedRows)) {
+    return;
+  }
+  lastSyncedCols = cols;
+  lastSyncedRows = rows;
+
+  for (const session of sessions) {
+    if (session.shellId != null && session.connected) {
+      call("shell_resize", { shellId: session.shellId, cols, rows }).catch(() => {});
+    }
+  }
+}
+
 function getActiveSession() {
   return sessions.find((session) => session.id === activeSessionId) || null;
 }
@@ -135,6 +204,212 @@ function syncActiveSessionGlobals() {
   currentConnectCommand = session?.connectCommand ?? null;
   mode = session?.connected ? "shell" : "local";
   setConnectionBadge(session ? currentSessionBadgeLabel(session) : "Ready");
+  call("shell_set_active", { shellId }).catch(() => {});
+}
+
+function installAiControlUi() {
+  if (!aiControlToggle) {
+    return;
+  }
+
+  aiControlToggle.addEventListener("click", async () => {
+    try {
+      aiControlEnabled = await call("set_ai_control_enabled", { enabled: !aiControlEnabled });
+      renderAiControlState();
+    } catch (error) {
+      term.writeln(`\r\nAI control toggle failed: ${error.message}`);
+    }
+  });
+
+  call("get_ai_control_enabled", {})
+    .then((enabled) => {
+      aiControlEnabled = Boolean(enabled);
+      renderAiControlState();
+    })
+    .catch(() => {});
+
+  installMcpSetupUi();
+  installAutoUpdaterUi();
+}
+
+function installAutoUpdaterUi() {
+  if (!updateBadge) {
+    return;
+  }
+
+  let availableVersion = null;
+  let installing = false;
+
+  const listen = window.__TAURI__?.event?.listen;
+  if (typeof listen === "function") {
+    listen("update-progress", (event) => {
+      const payload = event.payload || {};
+      const downloaded = Number(payload.downloaded || 0);
+      const total = Number(payload.total || 0);
+      if (total > 0) {
+        const pct = Math.min(100, Math.round((downloaded / total) * 100));
+        updateBadge.textContent = `Updating ${pct}%`;
+      } else {
+        updateBadge.textContent = `Updating ${formatBytes(downloaded)}`;
+      }
+    }).catch(() => {});
+  }
+
+  updateBadge.addEventListener("click", async () => {
+    if (installing || !availableVersion) {
+      return;
+    }
+    installing = true;
+    updateBadge.disabled = true;
+    updateBadge.textContent = "Downloading...";
+    try {
+      await call("install_app_update", {});
+    } catch (error) {
+      installing = false;
+      updateBadge.disabled = false;
+      updateBadge.textContent = `Update v${availableVersion}`;
+      window.alert(`Update failed: ${error.message || error}`);
+    }
+  });
+
+  window.setTimeout(async () => {
+    try {
+      const info = await call("check_app_update", {});
+      if (info?.version) {
+        availableVersion = info.version;
+        updateBadge.textContent = `Update v${info.version}`;
+        updateBadge.title = `Click to update from v${info.currentVersion} to v${info.version}`;
+        updateBadge.classList.remove("hidden");
+      }
+    } catch {
+      // Silent ignore when offline or before first GitHub Release is published.
+    }
+  }, 3000);
+}
+
+function installMcpSetupUi() {
+  if (!mcpSetupToggle || !mcpOverlay) {
+    return;
+  }
+
+  mcpSetupToggle.addEventListener("click", openMcpOverlay);
+  mcpBackdrop?.addEventListener("click", closeMcpOverlay);
+  mcpClose?.addEventListener("click", closeMcpOverlay);
+
+  mcpCopyJson?.addEventListener("click", () => {
+    copySnippetWithFeedback(mcpJsonCode?.textContent || "", mcpCopyJson, "Copy JSON");
+  });
+  mcpCopyToml?.addEventListener("click", () => {
+    copySnippetWithFeedback(mcpTomlCode?.textContent || "", mcpCopyToml, "Copy TOML");
+  });
+
+  mcpClientsContainer?.addEventListener("click", async (event) => {
+    const button = event.target.closest("button[data-mcp-client]");
+    if (!button) {
+      return;
+    }
+    const client = button.dataset.mcpClient;
+    button.disabled = true;
+    button.textContent = "Saving...";
+    try {
+      const info = await call("install_mcp_client", { client });
+      renderMcpSetupInfo(info);
+    } catch (error) {
+      window.alert(`Failed to configure ${client}: ${error.message || error}`);
+      button.disabled = false;
+      button.textContent = "Connect";
+    }
+  });
+}
+
+async function openMcpOverlay() {
+  closePalette();
+  mcpOverlay.classList.remove("hidden");
+  mcpOverlay.setAttribute("aria-hidden", "false");
+  try {
+    const info = await call("get_mcp_setup_info", {});
+    renderMcpSetupInfo(info);
+  } catch (error) {
+    if (mcpJsonCode) {
+      mcpJsonCode.textContent = `Error: ${error.message || error}`;
+    }
+  }
+}
+
+function closeMcpOverlay() {
+  if (!mcpOverlay || mcpOverlay.classList.contains("hidden")) {
+    return;
+  }
+  mcpOverlay.classList.add("hidden");
+  mcpOverlay.setAttribute("aria-hidden", "true");
+  term.focus();
+}
+
+function renderMcpSetupInfo(info) {
+  if (!info) {
+    return;
+  }
+  if (mcpJsonCode) {
+    mcpJsonCode.textContent = info.jsonSnippet || "";
+  }
+  if (mcpTomlCode) {
+    mcpTomlCode.textContent = info.tomlSnippet || "";
+  }
+  if (!mcpClientsContainer) {
+    return;
+  }
+
+  mcpClientsContainer.replaceChildren();
+  for (const client of info.clients || []) {
+    const card = document.createElement("div");
+    card.className = `mcp-client-card${client.configured ? " is-configured" : ""}`;
+
+    const meta = document.createElement("div");
+    meta.className = "mcp-client-meta";
+    const name = document.createElement("div");
+    name.className = "mcp-client-name";
+    name.textContent = client.name;
+    const status = document.createElement("div");
+    status.className = "mcp-client-status";
+    status.textContent = client.configured ? "Configured · Ready" : "Not configured";
+    meta.append(name, status);
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "palette-inline-btn";
+    button.dataset.mcpClient = client.id;
+    button.textContent = client.configured ? "Re-sync" : "Connect";
+
+    card.append(meta, button);
+    mcpClientsContainer.append(card);
+  }
+}
+
+async function copySnippetWithFeedback(text, button, defaultLabel) {
+  if (!text) {
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    button.textContent = "Copied!";
+    window.setTimeout(() => {
+      button.textContent = defaultLabel;
+    }, 1500);
+  } catch {
+    button.textContent = "Copy Failed";
+    window.setTimeout(() => {
+      button.textContent = defaultLabel;
+    }, 1500);
+  }
+}
+
+function renderAiControlState() {
+  if (!aiControlToggle || !aiControlLabel) {
+    return;
+  }
+  aiControlToggle.classList.toggle("is-enabled", aiControlEnabled);
+  aiControlToggle.setAttribute("aria-pressed", String(aiControlEnabled));
+  aiControlLabel.textContent = aiControlEnabled ? "AI On" : "AI Off";
 }
 
 function currentSessionBadgeLabel(session) {
@@ -231,24 +506,19 @@ function finishTransferHud(title, detail, isError = false) {
 }
 
 async function call(command, args) {
-  const response = await fetch(`${bridgeOrigin}/${command}`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "text/plain;charset=UTF-8",
-    },
-    body: JSON.stringify(args ?? {}),
-  });
-
-  if (!response.ok) {
-    throw new Error(`bridge http ${response.status}`);
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (typeof invoke !== "function") {
+    throw new Error("Tauri runtime invoke is unavailable");
   }
 
-  const payload = await response.json();
-  if (!payload.ok) {
-    throw new Error(payload.error || "bridge command failed");
+  try {
+    return await invoke(command, args ?? {});
+  } catch (error) {
+    if (error instanceof Error) {
+      throw error;
+    }
+    throw new Error(typeof error === "string" ? error : String(error));
   }
-
-  return payload.data;
 }
 
 function handleLocalInput(data) {
@@ -298,7 +568,7 @@ async function runLocalCommand(command) {
   }
 
   if (command === "hosts") {
-    openHostsOverlay();
+    openPalette();
     writeLocalPrompt();
     return;
   }
@@ -359,6 +629,7 @@ async function connectWithCommand(command, overrides = {}) {
       command,
     }),
     config,
+    sudoPassword: overrides.sudoPassword || overrides.password || null,
     connectCommand: command,
     connecting: true,
     failed: false,
@@ -427,10 +698,12 @@ async function openShell(sessionId, config) {
     throw new Error("missing SSH config");
   }
 
+  const session = sessions.find((item) => item.id === sessionId);
   const result = await call("shell_open", {
     config,
     cols: term.cols,
     rows: term.rows,
+    title: session?.title || null,
   });
   patchSession(sessionId, {
     shellId: result.shellId,
@@ -447,6 +720,8 @@ async function sendShellInput(input) {
     return;
   }
 
+  trackSudoUserInput(getSudoState(session.id), input);
+
   try {
     await call("shell_write", { shellId: session.shellId, input });
   } catch (error) {
@@ -456,36 +731,68 @@ async function sendShellInput(input) {
   }
 }
 
-setInterval(pollAllShellOutput, 80);
-
-function pollAllShellOutput() {
-  for (const session of sessions) {
-    if (session.shellId == null || pollingShellIds.has(session.id)) {
-      continue;
-    }
-    pollShellOutput(session.id, session.shellId);
+async function installShellEvents() {
+  const listen = window.__TAURI__?.event?.listen;
+  if (typeof listen !== "function") {
+    return;
   }
-}
 
-async function pollShellOutput(sessionId, currentShellId) {
-  pollingShellIds.add(sessionId);
-  try {
-    const chunk = await call("shell_poll", { shellId: currentShellId });
-    if (chunk) {
-      appendToSessionOutput(sessionId, chunk);
+  await listen("shell-output", (event) => {
+    const payload = event.payload || {};
+    if (payload.shellId == null || !payload.data) {
+      return;
     }
-  } catch (error) {
-    appendToSessionOutput(sessionId, `\r\nshell closed: ${error.message}\r\n`);
-    patchSession(sessionId, {
+    const session = sessions.find((item) => item.shellId === payload.shellId);
+    if (session) {
+      appendToSessionOutput(session.id, payload.data);
+      if (
+        session.sudoPassword &&
+        shouldAutofillSudoPrompt(getSudoState(session.id), payload.data, {
+          password: session.sudoPassword,
+        })
+      ) {
+        call("shell_write", {
+          shellId: session.shellId,
+          input: `${session.sudoPassword}\r`,
+        }).catch(() => {});
+      }
+    }
+  });
+
+  await listen("shell-closed", (event) => {
+    const payload = event.payload || {};
+    if (payload.shellId == null) {
+      return;
+    }
+    const session = sessions.find((item) => item.shellId === payload.shellId);
+    if (!session) {
+      return;
+    }
+
+    const suffix = payload.reason ? `: ${payload.reason}` : "";
+    appendToSessionOutput(session.id, `\r\nshell closed${suffix}\r\n`);
+    patchSession(session.id, {
       shellId: null,
       connected: false,
       connecting: false,
-      failed: true,
+      failed: Boolean(payload.reason),
     });
     syncActiveSessionGlobals();
-  } finally {
-    pollingShellIds.delete(sessionId);
-  }
+  });
+
+  await listen("transfer-progress", (event) => {
+    const payload = event.payload || {};
+    const total = Number(payload.totalBytes || 0);
+    const transferred = Number(payload.transferredBytes || 0);
+    const speed = Number(payload.speedBytesPerSec || 0);
+    const percent = total > 0 ? Math.min(100, (transferred / total) * 100) : null;
+    const verb = payload.kind === "download" ? "Downloading" : "Uploading";
+    const speedText = speed > 0 ? ` · ${formatBytes(speed)}/s` : "";
+    const detail = total > 0
+      ? `${payload.fileName || "file"} (${formatBytes(transferred)} / ${formatBytes(total)}${speedText})`
+      : `${payload.fileName || "file"} (${formatBytes(transferred)}${speedText})`;
+    showTransferHud(verb, detail, percent);
+  });
 }
 
 async function disconnectCurrentSession() {
@@ -526,7 +833,7 @@ function installTransferHooks() {
   document.addEventListener("dragover", handleDragOver);
   document.addEventListener("dragleave", handleDragLeave);
   document.addEventListener("drop", handleDrop);
-  document.addEventListener("paste", handlePaste);
+  document.addEventListener("paste", handlePaste, true);
   installTauriDragDrop();
 }
 
@@ -774,11 +1081,48 @@ function pathsFromDropPayload(payload) {
 }
 
 async function handlePaste(event) {
-  if (!hasFiles(event.clipboardData)) {
+  if (
+    !shouldInterceptTerminalPaste({
+      hostsOverlayHidden: true,
+      paletteOverlayHidden: paletteOverlay.classList.contains("hidden"),
+      target: event.target,
+    })
+  ) {
     return;
   }
+
+  const fallbackText = event.clipboardData?.getData("text/plain") || "";
+  const fallbackFiles = Array.from(event.clipboardData?.files || []);
+
   event.preventDefault();
-  await uploadBrowserFiles(Array.from(event.clipboardData.files || []));
+  event.stopImmediatePropagation();
+
+  let nativePaths = [];
+  try {
+    nativePaths = await call("clipboard_file_paths", {});
+  } catch {
+    nativePaths = [];
+  }
+
+  const action = resolvePasteAction({
+    nativePaths,
+    browserFiles: fallbackFiles,
+    text: fallbackText,
+  });
+
+  if (action.type === "upload-paths") {
+    await uploadLocalPaths(action.paths);
+    return;
+  }
+
+  if (action.type === "upload-blobs") {
+    await uploadBrowserFiles(action.files);
+    return;
+  }
+
+  if (action.type === "paste-text") {
+    term.paste(action.text);
+  }
 }
 
 function hasFiles(dataTransfer) {
@@ -971,89 +1315,70 @@ function downloadTransferHudTitle(result) {
   return "Download Complete";
 }
 
-function installHostsUi() {
-  hostsToggle.addEventListener("click", toggleHostsOverlay);
-  hostsClose.addEventListener("click", closeHostsOverlay);
-  hostsNew.addEventListener("click", toggleHostsForm);
-  hostsBackdrop.addEventListener("click", closeHostsOverlay);
-  hostsReset.addEventListener("click", resetHostsForm);
-  saveCurrentHost.addEventListener("click", seedCurrentHost);
-  hostsForm.addEventListener("submit", handleHostsSubmit);
-  hostsList.addEventListener("click", handleHostsListClick);
-}
-
 function installPaletteUi() {
+  hostsToggle.addEventListener("click", togglePalette);
   paletteBackdrop.addEventListener("click", closePalette);
   paletteInput.addEventListener("input", () => {
     paletteActiveIndex = 0;
+    syncPaletteHostFormVisibility();
     renderPalette();
   });
   paletteInput.addEventListener("keydown", handlePaletteKeydown);
   paletteList.addEventListener("click", handlePaletteListClick);
+  paletteHostForm.addEventListener("submit", handlePaletteHostSubmit);
+  paletteFormBack.addEventListener("click", cancelPaletteHostForm);
+  paletteFormCancel.addEventListener("click", cancelPaletteHostForm);
+  paletteFormSaveOnly.addEventListener("click", () => {
+    saveAndMaybeConnectPaletteHost({ shouldConnect: false });
+  });
 }
 
-function toggleHostsOverlay() {
-  if (hostsOverlay.classList.contains("hidden")) {
-    openHostsOverlay();
+function togglePalette() {
+  if (paletteOverlay.classList.contains("hidden")) {
+    openPalette();
     return;
   }
 
-  closeHostsOverlay();
+  closePalette();
 }
 
 function handleGlobalKeydown(event) {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "t") {
     event.preventDefault();
-    openPalette();
+    togglePalette();
     return;
   }
 
   if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "h") {
     event.preventDefault();
-    if (hostsOverlay.classList.contains("hidden")) {
-      openHostsOverlay();
-    } else {
-      closeHostsOverlay();
-    }
+    togglePalette();
     return;
   }
 
-  if (event.key === "Escape" && !hostsOverlay.classList.contains("hidden")) {
+  if (event.key === "Escape" && mcpOverlay && !mcpOverlay.classList.contains("hidden")) {
     event.preventDefault();
-    closeHostsOverlay();
+    closeMcpOverlay();
     return;
   }
 
   if (event.key === "Escape" && !paletteOverlay.classList.contains("hidden")) {
     event.preventDefault();
+    if (paletteFormMode === "edit" || paletteFormMode === "duplicate") {
+      cancelPaletteHostForm();
+      return;
+    }
     closePalette();
   }
 }
 
-function openHostsOverlay() {
-  closePalette();
-  hostsOverlay.classList.remove("hidden");
-  hostsOverlay.setAttribute("aria-hidden", "false");
-  hostsToggle.setAttribute("aria-expanded", "true");
-  hostsToggle.classList.add("is-open");
-  renderHosts();
-  syncHostsFormButton();
-}
-
-function closeHostsOverlay() {
-  hostsOverlay.classList.add("hidden");
-  hostsOverlay.setAttribute("aria-hidden", "true");
-  hostsToggle.setAttribute("aria-expanded", "false");
-  hostsToggle.classList.remove("is-open");
-  term.focus();
-}
-
 function openPalette() {
-  closeHostsOverlay();
+  closeMcpOverlay();
   paletteOverlay.classList.remove("hidden");
   paletteOverlay.setAttribute("aria-hidden", "false");
+  hostsToggle.classList.add("is-open");
   paletteInput.value = "";
   paletteActiveIndex = 0;
+  resetPaletteHostForm();
   renderPalette();
   paletteInput.focus();
   paletteInput.select();
@@ -1062,10 +1387,104 @@ function openPalette() {
 function closePalette() {
   paletteOverlay.classList.add("hidden");
   paletteOverlay.setAttribute("aria-hidden", "true");
+  hostsToggle.classList.remove("is-open");
   paletteItems = [];
+  resetPaletteHostForm();
   paletteList.replaceChildren();
   term.focus();
 }
+
+function resetPaletteHostForm() {
+  paletteFormMode = "none";
+  paletteEditingHostId = null;
+  paletteHostIdInput.value = "";
+  paletteHostNameInput.value = "";
+  paletteHostCommandInput.value = "";
+  paletteHostPasswordInput.value = "";
+  paletteHostPassphraseInput.value = "";
+  paletteHostSudoPasswordInput.value = "";
+  paletteHostJumpCommandInput.value = "";
+  paletteHostJumpPasswordInput.value = "";
+  paletteHostJumpPassphraseInput.value = "";
+  paletteHostForm.classList.remove("is-page");
+  paletteHostForm.classList.add("hidden");
+  paletteFormBack.classList.add("hidden");
+  paletteHostCommandField.classList.add("hidden");
+  paletteFormSaveOnly.classList.add("hidden");
+  paletteInput.classList.remove("hidden");
+  paletteList.classList.remove("hidden");
+}
+
+function cancelPaletteHostForm() {
+  resetPaletteHostForm();
+  renderPalette();
+  paletteInput.focus();
+}
+
+function syncPaletteHostFormVisibility() {
+  if (paletteFormMode === "edit" || paletteFormMode === "duplicate") {
+    paletteFormTitle.textContent =
+      paletteFormMode === "edit"
+        ? "Edit Host · Syncs to Keychain"
+        : "Duplicate Host · Adjust IP or Name";
+    paletteFormSubmit.textContent =
+      paletteFormMode === "edit" ? "Save & Connect" : "Create & Connect";
+    paletteFormSaveOnly.textContent = paletteFormMode === "edit" ? "Save" : "Create Host";
+    paletteHostForm.classList.add("is-page");
+    paletteHostForm.classList.remove("hidden");
+    paletteFormBack.classList.remove("hidden");
+    paletteHostCommandField.classList.remove("hidden");
+    paletteFormSaveOnly.classList.remove("hidden");
+    paletteInput.classList.add("hidden");
+    paletteList.classList.add("hidden");
+    return;
+  }
+
+  paletteHostForm.classList.remove("is-page");
+  paletteFormBack.classList.add("hidden");
+  paletteHostCommandField.classList.add("hidden");
+  paletteFormSaveOnly.classList.add("hidden");
+  paletteInput.classList.remove("hidden");
+  paletteList.classList.remove("hidden");
+
+  const trimmed = paletteInput.value.trim();
+  const parsed = trimmed ? parseSshShortcut(trimmed) : null;
+  const hasExact = Boolean(
+    parsed && savedHosts.some((host) => String(host.command || "").trim() === trimmed),
+  );
+
+  if (parsed && !hasExact) {
+    paletteFormMode = "quick-create";
+    paletteFormTitle.textContent = `New Host (${parsed.user}@${parsed.host}) · Auto-save to Keychain`;
+    paletteFormSubmit.textContent = "Save & Connect";
+    if (!paletteHostNameInput.value.trim()) {
+      paletteHostNameInput.placeholder = `${parsed.user}@${parsed.host}`;
+    }
+    paletteHostForm.classList.remove("hidden");
+  } else {
+    paletteFormMode = "none";
+    paletteHostForm.classList.add("hidden");
+  }
+}
+
+function createPaletteIconButton({ action, hostId, title, svgPath, danger = false }) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = danger ? "palette-icon-btn danger" : "palette-icon-btn";
+  button.title = title;
+  button.setAttribute("aria-label", title);
+  button.dataset.paletteAction = action;
+  button.dataset.hostId = hostId;
+  button.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${svgPath}</svg>`;
+  return button;
+}
+
+const ICON_DUPLICATE =
+  '<rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5" /><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2" />';
+const ICON_EDIT =
+  '<path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L6.2 12l-3.2.8.8-3.2 7.5-6.9Z" />';
+const ICON_DELETE =
+  '<path d="M2.8 4.2h10.4" /><path d="M6.2 2.5h3.6" /><path d="M4.5 4.2l.6 8.3a1.2 1.2 0 0 0 1.2 1.1h3.4a1.2 1.2 0 0 0 1.2-1.1l.6-8.3" /><path d="M6.8 6.8v4.2M9.2 6.8v4.2" />';
 
 function renderPalette() {
   paletteItems = buildPaletteItems({
@@ -1082,46 +1501,89 @@ function renderPalette() {
   if (!paletteItems.length) {
     const empty = document.createElement("div");
     empty.className = "palette-empty";
-    empty.textContent = "No hosts or sessions match this search.";
+    empty.textContent = "No hosts match. Type an ssh command (e.g. ssh user@host) to connect & save.";
     paletteList.append(empty);
     return;
   }
 
   for (const [index, item] of paletteItems.entries()) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = `palette-item${index === paletteActiveIndex ? " active" : ""}`;
-    button.dataset.index = String(index);
+    const row = document.createElement("div");
+    row.setAttribute("role", "button");
+    row.tabIndex = 0;
+    row.className = `palette-item${index === paletteActiveIndex ? " active" : ""}`;
+    row.dataset.index = String(index);
 
     const top = document.createElement("div");
     top.className = "palette-item-top";
     const title = document.createElement("div");
     title.className = "palette-item-title";
     title.textContent = item.title;
+
+    const right = document.createElement("div");
+    right.className = "palette-item-right";
     const kind = document.createElement("div");
     kind.className = "palette-item-kind";
-    kind.textContent = item.type === "session" ? "Session" : "Host";
-    top.append(title, kind);
+    kind.textContent =
+      item.type === "create" ? "New" : item.type === "session" ? "Session" : "Host";
+    right.append(kind);
+
+    if (item.type === "host") {
+      right.append(
+        createPaletteIconButton({
+          action: "duplicate-host",
+          hostId: item.hostId,
+          title: "Duplicate host",
+          svgPath: ICON_DUPLICATE,
+        }),
+        createPaletteIconButton({
+          action: "edit-host",
+          hostId: item.hostId,
+          title: "Edit host",
+          svgPath: ICON_EDIT,
+        }),
+        createPaletteIconButton({
+          action: "delete-host",
+          hostId: item.hostId,
+          title: "Delete host",
+          svgPath: ICON_DELETE,
+          danger: true,
+        }),
+      );
+    }
+
+    top.append(title, right);
 
     const subtitle = document.createElement("div");
     subtitle.className = "palette-item-subtitle";
     subtitle.textContent = item.subtitle;
 
+    const jump = item.jumpDetail ? document.createElement("div") : null;
+    if (jump) {
+      jump.className = "palette-item-jump";
+      jump.textContent = `↳ Jump ${item.jumpDetail}`;
+    }
+
     const meta = document.createElement("div");
     meta.className = "palette-item-meta";
     meta.textContent =
-      item.type === "session"
-        ? item.connected
-          ? item.active
-            ? "Connected · Current"
-            : "Connected"
-          : "Offline"
-        : findReusableSession(sessions, { hostId: item.hostId, command: item.command })
-          ? "Open session available"
-          : "Press Enter to open";
+      item.type === "create"
+        ? "Press Enter to auto-save (Keychain) & connect"
+        : item.type === "session"
+          ? item.connected
+            ? item.active
+              ? "Connected · Current"
+              : "Connected"
+            : "Offline"
+          : findReusableSession(sessions, { hostId: item.hostId, command: item.command })
+            ? "Open session available"
+            : "Press Enter to open";
 
-    button.append(top, subtitle, meta);
-    paletteList.append(button);
+    if (jump) {
+      row.append(top, subtitle, jump, meta);
+    } else {
+      row.append(top, subtitle, meta);
+    }
+    paletteList.append(row);
   }
 }
 
@@ -1149,31 +1611,58 @@ function handlePaletteKeydown(event) {
   }
 }
 
-function handlePaletteListClick(event) {
-  const button = event.target.closest("button[data-index]");
-  if (!button) {
+async function handlePaletteListClick(event) {
+  const actionBtn = event.target.closest("button[data-palette-action]");
+  if (actionBtn) {
+    event.stopPropagation();
+    const hostId = actionBtn.dataset.hostId;
+    const action = actionBtn.dataset.paletteAction;
+    if (action === "delete-host") {
+      await deleteSavedHostById(hostId);
+      return;
+    }
+    if (action === "edit-host") {
+      await openHostEditorPage(hostId, "edit");
+      return;
+    }
+    if (action === "duplicate-host") {
+      await openHostEditorPage(hostId, "duplicate");
+      return;
+    }
     return;
   }
 
-  const index = Number(button.dataset.index);
+  const row = event.target.closest("[data-index]");
+  if (!row) {
+    return;
+  }
+
+  const index = Number(row.dataset.index);
   const item = paletteItems[index];
   if (!item) {
     return;
   }
 
   paletteActiveIndex = index;
-  executePaletteItem(item);
+  await executePaletteItem(item);
 }
 
-function executePaletteItem(item) {
+async function executePaletteItem(item) {
   const action = resolvePaletteAction({
     item,
     sessions,
   });
-  closePalette();
   if (!action) {
+    closePalette();
     return;
   }
+
+  if (action.type === "create") {
+    await saveAndMaybeConnectPaletteHost({ shouldConnect: true });
+    return;
+  }
+
+  closePalette();
 
   if (action.type === "switch") {
     setActiveSession(action.sessionId);
@@ -1182,38 +1671,172 @@ function executePaletteItem(item) {
 
   const host = savedHosts.find((savedHost) => savedHost.id === action.hostId);
   if (host) {
-    connectSavedHost(host);
+    await connectSavedHost(host);
   }
 }
 
-function openHostsFormForCreate() {
-  resetHostsForm();
-  hostsForm.classList.remove("hidden");
-  syncHostsFormButton();
-  hostNameInput.focus();
-}
-
-function openHostsFormForEdit() {
-  hostsForm.classList.remove("hidden");
-  syncHostsFormButton();
-}
-
-function closeHostsForm() {
-  hostsForm.classList.add("hidden");
-  syncHostsFormButton();
-}
-
-function toggleHostsForm() {
-  if (hostsForm.classList.contains("hidden")) {
-    openHostsFormForCreate();
+async function openHostEditorPage(hostId, targetMode) {
+  const host = savedHosts.find((item) => item.id === hostId);
+  if (!host) {
     return;
   }
 
-  closeHostsForm();
+  let resolvedHost = host;
+  if (hostUsesKeychainSecrets(host) && !hasAnySecret(createSecretEntry(host))) {
+    try {
+      const reason =
+        targetMode === "duplicate"
+          ? `Unlock credentials to duplicate ${host.name}`
+          : `Unlock credentials to edit ${host.name}`;
+      const secrets = await ensureKeychainUnlocked(reason);
+      resolvedHost = mergeHostWithSecrets(host, secrets[host.id]);
+    } catch (error) {
+      window.alert(`Unlock canceled: ${error.message || error}`);
+      return;
+    }
+  }
+
+  paletteFormMode = targetMode;
+  paletteEditingHostId = targetMode === "edit" ? resolvedHost.id : null;
+  paletteHostIdInput.value = targetMode === "edit" ? resolvedHost.id : "";
+  paletteHostNameInput.value =
+    targetMode === "duplicate" ? `${resolvedHost.name} (Copy)` : resolvedHost.name;
+  paletteHostCommandInput.value = resolvedHost.command;
+  paletteHostPasswordInput.value = resolvedHost.password || "";
+  paletteHostPassphraseInput.value = resolvedHost.passphrase || "";
+  paletteHostSudoPasswordInput.value = resolvedHost.sudoPassword || "";
+  paletteHostJumpCommandInput.value = resolvedHost.jumpCommand || "";
+  paletteHostJumpPasswordInput.value = resolvedHost.jumpPassword || "";
+  paletteHostJumpPassphraseInput.value = resolvedHost.jumpPassphrase || "";
+  syncPaletteHostFormVisibility();
+
+  if (targetMode === "duplicate") {
+    paletteHostCommandInput.focus();
+    paletteHostCommandInput.setSelectionRange(
+      paletteHostCommandInput.value.length,
+      paletteHostCommandInput.value.length,
+    );
+  } else {
+    paletteHostNameInput.focus();
+    paletteHostNameInput.select();
+  }
 }
 
-function syncHostsFormButton() {
-  hostsNew.textContent = hostsForm.classList.contains("hidden") ? "New Host" : "Hide Form";
+async function handlePaletteHostSubmit(event) {
+  event.preventDefault();
+  await saveAndMaybeConnectPaletteHost({ shouldConnect: true });
+}
+
+async function saveAndMaybeConnectPaletteHost({ shouldConnect }) {
+  const isPageMode = paletteFormMode === "edit" || paletteFormMode === "duplicate";
+  const command = (isPageMode ? paletteHostCommandInput.value : paletteInput.value).trim();
+  const parsed = parseSshShortcut(command);
+  if (!parsed) {
+    window.alert("Unsupported target SSH command.");
+    return;
+  }
+
+  const jumpCommand = paletteHostJumpCommandInput.value.trim();
+  if (jumpCommand && !parseJumpInput(jumpCommand)) {
+    window.alert("Unsupported jump / bastion SSH command.");
+    return;
+  }
+
+  const name = paletteHostNameInput.value.trim() || `${parsed.user}@${parsed.host}`;
+  const id = paletteHostIdInput.value || crypto.randomUUID();
+  const existingIndex = savedHosts.findIndex((host) => host.id === id);
+  const secretEntry = createSecretEntry({
+    password: paletteHostPasswordInput.value,
+    passphrase: paletteHostPassphraseInput.value,
+    sudoPassword: paletteHostSudoPasswordInput.value,
+    jumpPassword: paletteHostJumpPasswordInput.value,
+    jumpPassphrase: paletteHostJumpPassphraseInput.value,
+  });
+
+  let nextHost;
+  try {
+    const currentMap = keychainUnlocked
+      ? { ...keychainSecrets }
+      : await call("keychain_load_secrets", {});
+    if (hasAnySecret(secretEntry)) {
+      currentMap[id] = secretEntry;
+    } else {
+      delete currentMap[id];
+    }
+    await call("keychain_save_secrets", { secrets: currentMap });
+    if (keychainUnlocked) {
+      keychainSecrets = currentMap;
+    }
+    nextHost = stripHostSecrets(
+      {
+        id,
+        name,
+        command,
+        jumpCommand,
+      },
+      secretEntry,
+    );
+  } catch (error) {
+    window.alert(`Failed to save credentials to Keychain: ${error.message || error}`);
+    return;
+  }
+
+  if (existingIndex >= 0) {
+    savedHosts.splice(existingIndex, 1, nextHost);
+  } else {
+    savedHosts.unshift(nextHost);
+  }
+
+  persistSavedHosts();
+  updateHostsBadge();
+
+  if (shouldConnect) {
+    const hostToConnect = mergeHostWithSecrets(nextHost, secretEntry);
+    closePalette();
+    await connectSavedHost(hostToConnect);
+    return;
+  }
+
+  resetPaletteHostForm();
+  paletteInput.value = "";
+  renderPalette();
+  paletteInput.focus();
+}
+
+async function deleteSavedHostById(hostId) {
+  const host = savedHosts.find((item) => item.id === hostId);
+  if (!host) {
+    return;
+  }
+
+  savedHosts = savedHosts.filter((item) => item.id !== host.id);
+  persistSavedHosts();
+  updateHostsBadge();
+
+  if (paletteEditingHostId === host.id) {
+    resetPaletteHostForm();
+    paletteInput.value = "";
+  }
+  renderPalette();
+
+  try {
+    const currentMap = keychainUnlocked
+      ? { ...keychainSecrets }
+      : await call("keychain_load_secrets", {});
+    if (host.id in currentMap) {
+      delete currentMap[host.id];
+      await call("keychain_save_secrets", { secrets: currentMap });
+      if (keychainUnlocked) {
+        keychainSecrets = currentMap;
+      }
+    }
+  } catch {
+    // Ignore keychain cleanup failures when deleting a host entry.
+  }
+}
+
+function updateHostsBadge() {
+  hostsToggleCount.textContent = String(savedHosts.length);
 }
 
 function loadSavedHosts() {
@@ -1230,16 +1853,36 @@ function loadSavedHosts() {
 
     return parsed
       .filter((host) => typeof host?.name === "string" && typeof host?.command === "string")
-      .map((host) => ({
-        id: typeof host.id === "string" ? host.id : crypto.randomUUID(),
-        name: host.name.trim(),
-        command: host.command.trim(),
-        password: typeof host.password === "string" ? host.password : "",
-        passphrase: typeof host.passphrase === "string" ? host.passphrase : "",
-        jumpCommand: typeof host.jumpCommand === "string" ? host.jumpCommand : "",
-        jumpPassword: typeof host.jumpPassword === "string" ? host.jumpPassword : "",
-        jumpPassphrase: typeof host.jumpPassphrase === "string" ? host.jumpPassphrase : "",
-      }));
+      .map((host) => {
+        const base = {
+          id: typeof host.id === "string" ? host.id : crypto.randomUUID(),
+          name: host.name.trim(),
+          command: host.command.trim(),
+          jumpCommand: typeof host.jumpCommand === "string" ? host.jumpCommand : "",
+          hasPassword: Boolean(host.hasPassword || host.password),
+          hasPassphrase: Boolean(host.hasPassphrase || host.passphrase),
+          hasSudoPassword: Boolean(host.hasSudoPassword || host.sudoPassword),
+          hasJumpPassword: Boolean(host.hasJumpPassword || host.jumpPassword),
+          hasJumpPassphrase: Boolean(host.hasJumpPassphrase || host.jumpPassphrase),
+        };
+        if (
+          host.password ||
+          host.passphrase ||
+          host.sudoPassword ||
+          host.jumpPassword ||
+          host.jumpPassphrase
+        ) {
+          return {
+            ...base,
+            password: typeof host.password === "string" ? host.password : "",
+            passphrase: typeof host.passphrase === "string" ? host.passphrase : "",
+            sudoPassword: typeof host.sudoPassword === "string" ? host.sudoPassword : "",
+            jumpPassword: typeof host.jumpPassword === "string" ? host.jumpPassword : "",
+            jumpPassphrase: typeof host.jumpPassphrase === "string" ? host.jumpPassphrase : "",
+          };
+        }
+        return base;
+      });
   } catch {
     return [];
   }
@@ -1249,211 +1892,59 @@ function persistSavedHosts() {
   window.localStorage.setItem(hostsStorageKey, JSON.stringify(savedHosts));
 }
 
-function renderHosts() {
-  hostsList.replaceChildren();
-  hostsCount.textContent = `${savedHosts.length} host${savedHosts.length === 1 ? "" : "s"}`;
-  hostsToggleCount.textContent = String(savedHosts.length);
-  hostsEmpty.hidden = savedHosts.length > 0;
-
-  for (const host of savedHosts) {
-    const card = document.createElement("article");
-    card.className = "host-card";
-
-    const top = document.createElement("div");
-    top.className = "host-top";
-
-    const copy = document.createElement("div");
-    copy.className = "host-copy";
-    const name = document.createElement("h2");
-    name.className = "host-name";
-    name.textContent = host.name;
-    const command = document.createElement("p");
-    command.className = "host-command";
-    command.textContent = host.command;
-    const meta = document.createElement("div");
-    meta.className = "host-meta";
-    meta.textContent = parseSshShortcut(host.command)
-      ? describeHostCommand(host)
-      : "Unsupported command format";
-    copy.append(name, command, meta);
-
-    const buttons = document.createElement("div");
-    buttons.className = "host-buttons";
-    buttons.append(
-      createHostButton("Connect", "connect", host.id),
-      createHostButton("Edit", "edit", host.id),
-      createHostButton("Delete", "delete", host.id, "danger"),
-    );
-
-    top.append(copy, buttons);
-    card.append(top);
-    hostsList.append(card);
-  }
-}
-
-function createHostButton(label, action, id, className = "") {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.textContent = label;
-  button.dataset.action = action;
-  button.dataset.hostId = id;
-  if (className) {
-    button.classList.add(className);
-  }
-  return button;
-}
-
-function handleHostsSubmit(event) {
-  event.preventDefault();
-
-  const name = hostNameInput.value.trim();
-  const command = hostCommandInput.value.trim();
-  const password = hostPasswordInput.value;
-  const passphrase = hostPassphraseInput.value;
-  const jumpCommand = hostJumpCommandInput.value.trim();
-  const jumpPassword = hostJumpPasswordInput.value;
-  const jumpPassphrase = hostJumpPassphraseInput.value;
-  if (!name || !command) {
+async function migratePlaintextHostSecretsIfNeeded() {
+  const { hasPlaintext, secretsToMigrate, sanitizedHosts } = extractPlaintextSecrets(savedHosts);
+  if (!hasPlaintext) {
     return;
   }
 
-  if (!parseSshShortcut(command)) {
-    window.alert("Unsupported target SSH command.");
-    return;
-  }
-
-  if (jumpCommand && !parseJumpInput(jumpCommand)) {
-    window.alert("Unsupported jump / bastion SSH command.");
-    return;
-  }
-
-  const id = hostIdInput.value || crypto.randomUUID();
-  const existingIndex = savedHosts.findIndex((host) => host.id === id);
-  const nextHost = {
-    id,
-    name,
-    command,
-    password,
-    passphrase,
-    jumpCommand,
-    jumpPassword,
-    jumpPassphrase,
-  };
-
-  if (existingIndex >= 0) {
-    savedHosts.splice(existingIndex, 1, nextHost);
-  } else {
-    savedHosts.unshift(nextHost);
-  }
-
-  persistSavedHosts();
-  renderHosts();
-  resetHostsForm();
-  closeHostsForm();
-}
-
-function handleHostsListClick(event) {
-  const button = event.target.closest("button[data-action]");
-  if (!button) {
-    return;
-  }
-
-  const host = savedHosts.find((item) => item.id === button.dataset.hostId);
-  if (!host) {
-    return;
-  }
-
-  if (button.dataset.action === "connect") {
-    closeHostsOverlay();
-    connectSavedHost(host);
-    return;
-  }
-
-  if (button.dataset.action === "edit") {
-    openHostsFormForEdit();
-    hostIdInput.value = host.id;
-    hostNameInput.value = host.name;
-    hostCommandInput.value = host.command;
-    hostPasswordInput.value = host.password || "";
-    hostPassphraseInput.value = host.passphrase || "";
-    hostJumpCommandInput.value = host.jumpCommand || "";
-    hostJumpPasswordInput.value = host.jumpPassword || "";
-    hostJumpPassphraseInput.value = host.jumpPassphrase || "";
-    hostNameInput.focus();
-    hostNameInput.select();
-    return;
-  }
-
-  if (button.dataset.action === "delete") {
-    savedHosts = savedHosts.filter((item) => item.id !== host.id);
+  try {
+    const existing = await call("keychain_load_secrets", {});
+    const merged = { ...existing, ...secretsToMigrate };
+    await call("keychain_save_secrets", { secrets: merged });
+    savedHosts = sanitizedHosts;
     persistSavedHosts();
-    renderHosts();
-    if (hostIdInput.value === host.id) {
-      resetHostsForm();
-    }
+    updateHostsBadge();
+  } catch (error) {
+    console.warn("keychain migration skipped:", error);
   }
 }
 
-function resetHostsForm() {
-  hostIdInput.value = "";
-  hostNameInput.value = "";
-  hostCommandInput.value = "";
-  hostPasswordInput.value = "";
-  hostPassphraseInput.value = "";
-  hostJumpCommandInput.value = "";
-  hostJumpPasswordInput.value = "";
-  hostJumpPassphraseInput.value = "";
-}
-
-function seedCurrentHost() {
-  if (!currentConnectCommand || !currentConfig) {
-    window.alert("There is no active SSH connection to save.");
-    return;
+async function ensureKeychainUnlocked(reason) {
+  if (keychainUnlocked) {
+    return keychainSecrets;
   }
 
-  openHostsFormForEdit();
-  hostIdInput.value = "";
-  hostNameInput.value = `${currentConfig.user}@${currentConfig.host}`;
-  hostCommandInput.value = currentConnectCommand;
-  hostPasswordInput.value = currentConfig.password || "";
-  hostPassphraseInput.value = currentConfig.passphrase || "";
-  if (currentConfig.jump) {
-    hostJumpCommandInput.value = formatJumpCommand(currentConfig.jump);
-    hostJumpPasswordInput.value = currentConfig.jump.password || "";
-    hostJumpPassphraseInput.value = currentConfig.jump.passphrase || "";
-  } else {
-    hostJumpCommandInput.value = "";
-    hostJumpPasswordInput.value = "";
-    hostJumpPassphraseInput.value = "";
-  }
-  hostNameInput.focus();
-  hostNameInput.select();
-}
-
-function describeHostCommand(host) {
-  const target = parseSshShortcut(host.command);
-  if (!target) {
-    return host.command;
+  const verified = await call("authenticate_touch_id", { reason });
+  if (!verified) {
+    throw new Error("Touch ID verification canceled");
   }
 
-  const auth = target.key
-    ? `key ${target.key}${host.passphrase ? " + passphrase" : ""}`
-    : host.password
-      ? "password"
-      : "agent/default key";
-
-  const jump = resolveHostJumpConfig(host);
-  const jumpLabel = jump ? ` via ${jump.user}@${jump.host}:${jump.port}` : "";
-  return `${target.user}@${target.host}:${target.port} via ${auth}${jumpLabel}`;
+  keychainSecrets = await call("keychain_load_secrets", {});
+  keychainUnlocked = true;
+  return keychainSecrets;
 }
 
 async function connectSavedHost(host) {
-  await connectWithCommand(host.command, {
-    hostId: host.id,
-    label: host.name,
-    password: host.password || null,
-    passphrase: host.passphrase || null,
-    jump: resolveHostJumpConfig(host),
+  let resolvedHost = host;
+  if (hostUsesKeychainSecrets(host) && !hasAnySecret(createSecretEntry(host))) {
+    try {
+      const secrets = await ensureKeychainUnlocked(`Unlock SSH credentials for ${host.name}`);
+      resolvedHost = mergeHostWithSecrets(host, secrets[host.id]);
+    } catch (error) {
+      term.writeln(`\r\nunlock canceled: ${error.message || error}`);
+      writeLocalPrompt();
+      return;
+    }
+  }
+
+  await connectWithCommand(resolvedHost.command, {
+    hostId: resolvedHost.id,
+    label: resolvedHost.name,
+    password: resolvedHost.password || null,
+    passphrase: resolvedHost.passphrase || null,
+    sudoPassword: resolvedHost.sudoPassword || resolvedHost.password || null,
+    jump: resolveHostJumpConfig(resolvedHost),
   });
 }
 

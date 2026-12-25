@@ -7,5 +7,5 @@
     "urls": ["http://127.0.0.1:5177", "http://127.0.0.1:5177/*"]
   },
   "windows": ["*"],
-  "permissions": ["core:default", "default"]
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
 }

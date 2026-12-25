@@ -121,3 +121,55 @@ test("resolvePaletteAction switches directly when a session item is chosen", () 
     },
   );
 });
+
+test("buildPaletteItems includes jump host details and matches jump queries", () => {
+  const items = buildPaletteItems({
+    query: "10.144.20.18",
+    savedHosts: [
+      {
+        id: "host-36",
+        name: "测试环境-36",
+        command: "ssh user@172.17.80.36",
+        jumpCommand: "ssh dev@10.144.20.18 -p 22022",
+      },
+    ],
+    sessions: [
+      {
+        id: "session-36",
+        hostId: "host-36",
+        title: "测试环境-36",
+        command: "ssh user@172.17.80.36",
+        connected: true,
+        active: true,
+        config: {
+          jump: {
+            user: "dev",
+            host: "10.144.20.18",
+            port: 22022,
+          },
+        },
+      },
+    ],
+  });
+
+  assert.equal(items.length, 2);
+  assert.equal(items[0].jumpDetail, "via dev@10.144.20.18:22022");
+  assert.equal(items[1].jumpDetail, "via dev@10.144.20.18:22022");
+});
+
+test("buildPaletteItems surfaces a create & connect action for direct ssh commands", () => {
+  const items = buildPaletteItems({
+    query: "ssh -J dev@10.144.20.18:22022 root@172.17.80.99",
+    savedHosts,
+    sessions,
+  });
+
+  assert.equal(items[0].type, "create");
+  assert.equal(items[0].title, "Connect & Save: root@172.17.80.99");
+  assert.equal(items[0].jumpDetail, "via dev@10.144.20.18:22022");
+  assert.deepEqual(resolvePaletteAction({ item: items[0], sessions }), {
+    type: "create",
+    command: "ssh -J dev@10.144.20.18:22022 root@172.17.80.99",
+    defaultName: "root@172.17.80.99",
+  });
+});

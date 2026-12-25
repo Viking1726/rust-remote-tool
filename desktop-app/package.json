@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tauri dev",
     "build": "tauri build",
-    "test": "node --test web/session-state.test.js web/ssh-command.test.js web/palette-search.test.js web/session-registry.test.js web/app-branding.test.js",
+    "test": "node --test web/session-state.test.js web/ssh-command.test.js web/palette-search.test.js web/session-registry.test.js web/app-branding.test.js web/paste-upload.test.js web/host-secrets.test.js web/sudo-autofill.test.js",
     "tauri": "tauri"
   },
   "devDependencies": {

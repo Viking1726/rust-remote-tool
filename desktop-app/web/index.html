@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>CyberV Shell</title>
+    <title>Vektor</title>
     <link rel="stylesheet" href="./vendor/xterm.css" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
@@ -12,9 +12,19 @@
       <header class="shell-chrome">
         <div class="title-drag" data-tauri-drag-region></div>
         <div class="chrome-actions">
+          <button id="update-badge" class="update-badge hidden" type="button" title="Click to install the latest Vektor update">
+            Update
+          </button>
           <div id="connection-badge" class="connection-badge idle">Ready</div>
-          <button id="hosts-toggle" class="hosts-toggle" type="button" aria-expanded="false">
-            <span class="hosts-toggle-label">Hosts</span>
+          <button id="ai-control-toggle" class="ai-control-toggle" type="button" aria-pressed="false" title="Toggle AI / MCP control for this window">
+            <span class="ai-control-dot"></span>
+            <span id="ai-control-label">AI Off</span>
+          </button>
+          <button id="mcp-setup-toggle" class="mcp-setup-toggle" type="button" title="Connect AI Agents (MCP Setup)">
+            MCP
+          </button>
+          <button id="hosts-toggle" class="hosts-toggle" type="button" title="Open Command Palette (⌘T)">
+            <span class="hosts-toggle-label">⌘T</span>
             <span id="hosts-toggle-count" class="hosts-toggle-count">0</span>
           </button>
         </div>
@@ -42,110 +52,102 @@
           type="text"
           spellcheck="false"
           autocomplete="off"
-          placeholder="Search hosts or open sessions"
+          placeholder="Search hosts, or type: ssh user@host (-p 2222 -i key -J jump@bastion)"
         />
+
+        <form id="palette-host-form" class="palette-host-form hidden">
+          <input id="palette-host-id" type="hidden" />
+          <div class="palette-form-header">
+            <div class="palette-form-heading">
+              <button id="palette-form-back" class="palette-icon-btn hidden" type="button" title="Back to list" aria-label="Back to list">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 3.5L6 8l4.5 4.5" /></svg>
+              </button>
+              <span id="palette-form-title">New Host · Auto-save to Keychain</span>
+            </div>
+            <button id="palette-form-cancel" class="palette-inline-btn" type="button">Cancel</button>
+          </div>
+          <div class="palette-form-grid">
+            <label class="palette-field">
+              <span>Name</span>
+              <input id="palette-host-name" type="text" maxlength="48" placeholder="Optional, defaults to user@host" />
+            </label>
+            <label id="palette-host-command-field" class="palette-field palette-field-full hidden">
+              <span>SSH Command</span>
+              <input
+                id="palette-host-command"
+                type="text"
+                spellcheck="false"
+                placeholder="ssh user@172.17.80.36 -p 22"
+              />
+            </label>
+            <label class="palette-field">
+              <span>Password</span>
+              <input id="palette-host-password" type="password" autocomplete="off" placeholder="Optional, saved in Keychain" />
+            </label>
+            <label class="palette-field">
+              <span>Key Passphrase</span>
+              <input id="palette-host-passphrase" type="password" autocomplete="off" placeholder="Optional, for ssh -i key" />
+            </label>
+            <label class="palette-field">
+              <span>Sudo Password</span>
+              <input id="palette-host-sudo-password" type="password" autocomplete="off" placeholder="Optional, defaults to login password" />
+            </label>
+            <label class="palette-field palette-field-full">
+              <span>Jump / Bastion SSH</span>
+              <input id="palette-host-jump-command" type="text" spellcheck="false" placeholder="Optional: ssh jump@bastion -p 22" />
+            </label>
+            <label class="palette-field">
+              <span>Jump Password</span>
+              <input id="palette-host-jump-password" type="password" autocomplete="off" placeholder="Optional, saved in Keychain" />
+            </label>
+            <label class="palette-field">
+              <span>Jump Key Passphrase</span>
+              <input id="palette-host-jump-passphrase" type="password" autocomplete="off" placeholder="Optional, for bastion key" />
+            </label>
+          </div>
+          <div class="palette-form-actions">
+            <span class="palette-form-hint">Secrets are encrypted in macOS Keychain</span>
+            <div class="palette-form-buttons">
+              <button id="palette-form-save-only" class="ghost-button hidden" type="button">Save Only</button>
+              <button id="palette-form-submit" class="primary-button" type="submit">Save &amp; Connect</button>
+            </div>
+          </div>
+        </form>
+
         <div id="palette-list" class="palette-list"></div>
       </div>
     </section>
 
-    <section id="hosts-overlay" class="hosts-overlay hidden" aria-hidden="true">
-      <div id="hosts-backdrop" class="hosts-backdrop"></div>
-      <aside class="hosts-panel" aria-label="Remote hosts">
-        <header class="hosts-header">
+    <section id="mcp-overlay" class="palette-overlay hidden" aria-hidden="true">
+      <div id="mcp-backdrop" class="palette-backdrop"></div>
+      <div class="mcp-panel" role="dialog" aria-modal="true" aria-label="Connect AI Agents (MCP)">
+        <div class="mcp-header">
           <div>
-            <h1>Hosts</h1>
+            <h2 class="mcp-title">Connect AI Agents (MCP)</h2>
+            <p class="mcp-subtitle">Built into Vektor binary — zero Node.js required. Toggle <strong>AI On</strong> when ready to let an agent control your live session.</p>
           </div>
-          <div class="hosts-header-actions">
-            <button id="hosts-new" class="ghost-button" type="button">New Host</button>
-            <button id="hosts-close" class="panel-close" type="button" aria-label="Close">
-              Hide
-            </button>
-          </div>
-        </header>
-
-        <form id="hosts-form" class="hosts-form hidden">
-          <input id="host-id" type="hidden" />
-          <label class="field">
-            <span>Name</span>
-            <input id="host-name" type="text" maxlength="48" placeholder="Production" required />
-          </label>
-          <label class="field">
-            <span>SSH Command</span>
-            <input
-              id="host-command"
-              type="text"
-              placeholder="ssh root@107.182.189.122"
-              spellcheck="false"
-              required
-            />
-          </label>
-          <label class="field">
-            <span>Password</span>
-            <input
-              id="host-password"
-              type="password"
-              autocomplete="off"
-              placeholder="Optional, saved locally"
-            />
-          </label>
-          <label class="field">
-            <span>Key Passphrase</span>
-            <input
-              id="host-passphrase"
-              type="password"
-              autocomplete="off"
-              placeholder="Optional, for ssh -i key"
-            />
-          </label>
-          <label class="field">
-            <span>Jump / Bastion SSH</span>
-            <input
-              id="host-jump-command"
-              type="text"
-              spellcheck="false"
-              placeholder="ssh jump@bastion.example.com or jump@bastion:22"
-            />
-          </label>
-          <label class="field">
-            <span>Jump Password</span>
-            <input
-              id="host-jump-password"
-              type="password"
-              autocomplete="off"
-              placeholder="Optional, saved locally"
-            />
-          </label>
-          <label class="field">
-            <span>Jump Key Passphrase</span>
-            <input
-              id="host-jump-passphrase"
-              type="password"
-              autocomplete="off"
-              placeholder="Optional, for bastion key"
-            />
-          </label>
-          <p class="form-note">
-            Supported: <code>ssh user@host</code>, <code>ssh -p 2222 user@host</code>,
-            <code>ssh -i ~/.ssh/id_ed25519 user@host</code>, <code>ssh -l user host</code>,
-            <code>ssh -J jump@bastion user@host</code>
-          </p>
-          <div class="hosts-actions">
-            <button id="save-current-host" class="ghost-button" type="button">Save Current</button>
-            <button id="hosts-reset" class="ghost-button" type="button">Reset</button>
-            <button class="primary-button" type="submit">Save Host</button>
-          </div>
-        </form>
-
-        <div class="hosts-list-wrap">
-          <div class="hosts-list-header">
-            <span id="hosts-count">0 hosts</span>
-          </div>
-          <div id="hosts-empty" class="hosts-empty">
-            No saved hosts yet.
-          </div>
-          <div id="hosts-list" class="hosts-list"></div>
+          <button id="mcp-close" class="palette-inline-btn" type="button">Close</button>
         </div>
-      </aside>
+
+        <div id="mcp-clients" class="mcp-clients"></div>
+
+        <div class="mcp-snippets">
+          <div class="mcp-snippet-block">
+            <div class="mcp-snippet-header">
+              <span>JSON (Antigravity / Claude Desktop / Cursor)</span>
+              <button id="mcp-copy-json" class="palette-inline-btn" type="button">Copy JSON</button>
+            </div>
+            <pre id="mcp-json-code" class="mcp-code"></pre>
+          </div>
+          <div class="mcp-snippet-block">
+            <div class="mcp-snippet-header">
+              <span>TOML (Codex)</span>
+              <button id="mcp-copy-toml" class="palette-inline-btn" type="button">Copy TOML</button>
+            </div>
+            <pre id="mcp-toml-code" class="mcp-code"></pre>
+          </div>
+        </div>
+      </div>
     </section>
 
     <script src="./vendor/xterm.js"></script>

@@ -1,0 +1,52 @@
+name: Release Vektor
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-vektor:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Install frontend dependencies and run tests
+        working-directory: desktop-app
+        run: |
+          npm ci
+          npm test
+
+      - name: Run Rust unit tests
+        working-directory: desktop-app/src-tauri
+        run: cargo test
+
+      - name: Build and publish signed Vektor release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: desktop-app
+          tagName: ${{ github.ref_name }}
+          releaseName: "Vektor ${{ github.ref_name }}"
+          releaseBody: "Vektor macOS release. Existing installations can update automatically in-app."
+          releaseDraft: false
+          prerelease: false
+          args: --target aarch64-apple-darwin
